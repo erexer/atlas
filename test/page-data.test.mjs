@@ -28,3 +28,46 @@ test("dollar patterns in names and notes reach the page unchanged", () => {
   assert.equal(data.name, `Shop ${text}`);
   assert.ok(JSON.stringify(data).split(JSON.stringify(text).slice(1, -1)).length >= 3, "summary and note keep the text");
 });
+
+test("SQL evidence reaches the map for local navigation", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "atlas-evidence-"));
+  try {
+    fs.writeFileSync(path.join(repo, "reader.sql"), "SELECT 1;\n");
+    fs.mkdirSync(path.join(repo, ".atlas"));
+    const sqlEvidence = [{ category: "unresolved reference", source: "reader.sql",
+      name: "Core.missing", reason: "no definition", candidates: [] }];
+    const sqlObjects = [{ name: "core.unreferenced", path: "reader.sql", kind: "definition" }];
+    const model = { name: "Evidence", extensions: [".sql"], sqlEvidence, sqlObjects,
+      root: { id: "w", name: "World", children: [{ id: "g", name: "Group", paths: ["**"] }] } };
+    const modelPath = path.join(repo, ".atlas", "model.json");
+    fs.writeFileSync(modelPath, JSON.stringify(model));
+    const out = path.join(repo, "out.html");
+    const result = spawnSync(process.execPath, [build, modelPath, "--no-history", "--out", out], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const html = fs.readFileSync(out, "utf8");
+    const data = JSON.parse(html.match(/const DATA=(.*?)<\/script>/s)[1].trim().replace(/;$/, ""));
+    assert.deepEqual(data.sqlEvidence, sqlEvidence);
+    assert.deepEqual(data.sqlObjects, sqlObjects);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("the built page does not load layout or fonts from the network", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "atlas-offline-"));
+  try {
+    fs.mkdirSync(path.join(repo, ".atlas"));
+    const model = { name: "Offline", root: { id: "w", name: "World" } };
+    const modelPath = path.join(repo, ".atlas", "model.json");
+    const output = path.join(repo, ".atlas", "atlas.html");
+    fs.writeFileSync(modelPath, JSON.stringify(model));
+    const result = spawnSync(process.execPath, [build, modelPath, "--no-history", "--out", output], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const html = fs.readFileSync(output, "utf8");
+    assert.doesNotMatch(html, /<script[^>]+src="https?:|<link[^>]+href="https?:/i);
+    assert.match(html, /elk\.layout/);
+    assert.match(html, /Eclipse Public License - v 2\.0/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

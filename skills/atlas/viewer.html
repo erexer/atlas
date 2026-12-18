@@ -4,8 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>/*__TITLE__*/</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE work: an architect's map, almost no words
    IDEA nested boxes you open in place, like a set of drawers
@@ -127,6 +125,14 @@ body{background:var(--bg);color:var(--ink);font:14px/1.4 Inter,system-ui,sans-se
 #cap button{flex:none}
 .hist #hint{opacity:0!important}
 #cap button{font:500 13px Inter,sans-serif;border:1px solid color-mix(in srgb,var(--line) 35%,transparent);background:none;color:var(--ink);border-radius:6px;padding:3px 8px;cursor:pointer;white-space:nowrap}
+#changed{position:fixed;z-index:16;left:16px;top:16px;bottom:110px;width:min(600px,calc(100vw - 32px));display:none;flex-direction:column;background:var(--card);border:1px solid color-mix(in srgb,var(--line) 30%,transparent);border-radius:10px;box-shadow:0 10px 36px rgb(0 0 0/.22)}
+#changed.on{display:flex}
+#changed header{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid color-mix(in srgb,var(--line) 15%,transparent)}
+#changed header b{flex:1}
+#changed button{font:13px Inter,sans-serif;color:var(--ink);background:none;border:0;cursor:pointer}
+#changedList{overflow:auto;padding:6px}
+#changedList button{display:block;text-align:left;width:100%;padding:6px;overflow-wrap:anywhere}
+#changedList button:hover{background:color-mix(in srgb,var(--tint) 8%,transparent)}
 #hint{bottom:104px!important}
 #diff{position:fixed;z-index:16;right:16px;top:16px;bottom:70px;width:min(720px,calc(100vw - 32px));display:none;flex-direction:column;background:var(--card);border:1px solid color-mix(in srgb,var(--line) 30%,transparent);border-radius:10px;box-shadow:0 10px 36px rgb(0 0 0/.22)}
 #diff.on{display:flex}
@@ -169,23 +175,50 @@ svg#edges.hide{opacity:0}
 #zin{margin-right:6px}
 #ui button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #hint{position:fixed;left:16px;bottom:22px;color:var(--mute);font-size:13px;z-index:5;transition:opacity .4s}
+#explorer{position:fixed;z-index:7;top:12px;right:12px;width:min(410px,calc(100vw - 24px));max-height:calc(100vh - 180px);overflow:auto;background:var(--card);border:1px solid color-mix(in srgb,var(--line) 35%,transparent);border-radius:8px;padding:10px}
+#explorer summary{cursor:pointer;font-weight:600}
+#explorer input[type=search],#explorer select{width:100%;margin:8px 0;padding:7px;background:var(--bg);color:var(--ink);border:1px solid var(--mute);border-radius:4px}
+#explorer label{display:block;margin:4px 0}
+#explorer button{display:block;width:100%;text-align:left;padding:6px;border:0;border-bottom:1px solid color-mix(in srgb,var(--line) 15%,transparent);background:none;color:var(--ink);cursor:pointer;overflow-wrap:anywhere}
+#explorer button:hover{background:color-mix(in srgb,var(--tint) 8%,transparent)}
+#explorer h3{margin:12px 0 4px;font-size:13px}
+#explorer p,#explorer li{font-size:12px;overflow-wrap:anywhere}
+#explorer ul{padding-left:18px}
+#explorer .muted{color:var(--mute)}
+#searchResults{max-height:180px;overflow:auto}
+#sqlCompare{display:none;position:fixed;z-index:16;top:8%;left:10%;width:80%;max-height:75%;overflow:auto;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+#sqlCompare.on{display:block}
+#sqlCompare button{float:right}
+#sqlCompare li{overflow-wrap:anywhere;margin:8px 0}
+#liveStatus{position:fixed;z-index:6;left:16px;top:12px;padding:5px 8px;background:var(--card);border-radius:5px;color:var(--mute);font-size:12px}
 #load{position:fixed;inset:0;display:grid;place-items:center;color:var(--mute)}
 @media (prefers-reduced-motion:reduce){.n,#world.ease,svg#edges{transition:none}}
 </style>
 </head>
 <body>
 <div id="load">Laying out…</div>
+<div id="liveStatus" hidden role="status"></div>
 <div id="stage"><div id="world"><svg id="edges"></svg></div></div>
 <div id="tip"></div>
 <div id="hint">Double-click a box to open it. Drag to move. Scroll or +/− to zoom. Right-click to ask. Pick a commit below to see what changed.</div>
+<details id="explorer"><summary>Find files and dependencies</summary>
+<input id="fileSearch" type="search" placeholder="Search files or SQL objects" aria-label="Search files or SQL objects">
+<div id="searchResults" aria-live="polite"></div>
+<label for="edgeType">Relationship type</label><select id="edgeType"><option value="">All relationships</option></select>
+<label><input id="showInferred" type="checkbox" checked> Show inferred relationships</label>
+<label><input id="showScratch" type="checkbox" checked> Show scratch and archive files</label>
+<div id="inspector"><p class="muted">Select a file to inspect its relationships.</p></div></details>
 <div id="menu" role="menu"></div>
 <div id="ask" role="dialog" aria-label="Ask about this box"><header><b id="askT"></b><button id="askX" type="button" aria-label="Close">×</button></header><div class="log" id="askLog"></div><form id="askF"><input id="askI" autocomplete="off" placeholder="Ask about this…"><button type="submit">Ask</button></form></div>
-<div id="cap"><b id="capT"></b><span id="capM"></span><button id="openChg" type="button">Open changes</button></div>
+<div id="cap"><b id="capT"></b><span id="capM"></span><button id="changedOpen" type="button">Changed files</button><button id="openChg" type="button">Open changes</button><button id="sqlChanges" type="button">SQL changes</button></div>
 <div id="tl"><div id="lanes"><div class="lane" id="laneT"><span class="lbl">Claude</span><div id="tticks" class="ticks t" role="toolbar" aria-label="Claude turns"></div></div><div class="lane" id="laneC"><span class="lbl">Commits</span><div id="ticks" class="ticks" role="toolbar" aria-label="Commits"></div></div></div><button id="now" type="button" class="on" title="Back to the current code (Esc)">Now</button></div>
 <div id="diff" role="dialog" aria-label="Diff"><header><b id="diffT"></b><a id="diffEd" href="#" rel="noopener">Open in editor</a><button id="diffCp" type="button">Copy git command</button><button id="diffAsk" type="button">Ask</button><button class="x" id="diffX" type="button" aria-label="Close">×</button></header><pre id="diffB"></pre></div>
+<div id="changed" role="dialog" aria-label="Changed files"><header><b>Changed files</b><button id="changedX" type="button" aria-label="Close changed files">×</button></header><div id="changedList"></div></div>
+<div id="sqlCompare" role="dialog" aria-label="SQL reference changes"><button id="sqlCompareX" type="button" aria-label="Close SQL changes">×</button><h2>SQL reference changes</h2><p>Only changed SQL source files are compared. Changes caused solely by a target change may be absent.</p><div id="sqlCompareBody"></div></div>
 <div id="ui"><button id="zout" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button><button id="zin" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button><select id="theme" aria-label="Colour theme" title="Colour theme (T)"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option><option value="pastel">Pastel</option><option value="blueprint">Blueprint</option><option value="neon">Neon</option></select><button id="fit" type="button" title="Fit (0)">Fit</button><button id="tidy" type="button">Tidy</button><button id="reset" type="button">Close all</button></div>
 <script>const DATA=/*__DATA__*/null</script>
-<script src="https://cdn.jsdelivr.net/npm/elkjs@0.9.3/lib/elk.bundled.js"></script>
+<!--__ELK_LICENSE__-->
+<script>/*__ELK__*/</script>
 <script>
 {
 const D = DATA, elk = new ELK();
@@ -209,6 +242,25 @@ const BANDS = 8, bandOf = new Map();
 for (const n of D.nodes) { const c = chains.get(n.id), k = c[Math.min(3, c.length - 1)]; if (!bandOf.has(k)) bandOf.set(k, bandOf.size % BANDS); bandOf.set(n.id, bandOf.get(k)); }
 const zone = (id) => chains.get(id)[Math.min(2, chains.get(id).length - 1)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const editorLink = (p, line = 1) => {
+  const h = D.history, template = h?.editorUrl || "";
+  if (!template) return "";
+  if (!template.includes("{path}")) return template.replaceAll("{line}", line);
+  if (!h.repoPath) return "";
+  const full = `${h.repoPath.replaceAll("\\", "/")}/${p}`;
+  const encoded = encodeURI(full).replace(/[?#&]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return template.replaceAll("{path}", encoded).replaceAll("{line}", line);
+};
+const archiveKind = (p) => {
+  const parts = (p || "").toLowerCase().split("/");
+  return parts[0] === "_archive" ? "archive" : parts.some((x) => x.startsWith("_scratch")) ? "scratch" : "";
+};
+const edgeType = document.getElementById("edgeType"), showInferred = document.getElementById("showInferred"), showScratch = document.getElementById("showScratch");
+const allowedNode = (id) => showScratch.checked || !archiveKind(N.get(id)?.path);
+const allowedLabels = (e) => e.l.filter((label) => (showInferred.checked || !label.endsWith(" (inferred)"))
+  && (!edgeType.value || label.replace(/ \(inferred\)$/, "") === edgeType.value));
+const allowedEdge = (e) => allowedNode(e.s) && allowedNode(e.t)
+  && (e.l.length ? allowedLabels(e).length > 0 : !edgeType.value);
 // For commands people paste into a terminal: a file name like `x;curl …|sh;.ts` must stay one argument.
 const shq = (s) => (/^[\w@%+=:,.\/^-]+$/.test(String(s)) ? String(s) : "'" + String(s).replace(/'/g, "'\\''") + "'");
 const kilo = (n) => (n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n));
@@ -226,6 +278,7 @@ function graph() {
   // layout edges: every code edge becomes an edge between two children of their lowest open common box
   const ledges = new Map();
   for (const e of D.edges) {
+    if (!allowedEdge(e)) continue;
     const a = chains.get(e.s), b = chains.get(e.t);
     let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
     if (i === 0 || i >= a.length || i >= b.length) continue;
@@ -250,7 +303,7 @@ function graph() {
     const n = N.get(id);
     if (isOpen(id)) {
       const top = id === D.root ? 20 : 50;
-      return { id, layoutOptions: { "elk.algorithm": "layered", "elk.direction": "RIGHT", "elk.padding": `[top=${top},left=18,bottom=18,right=18]`, "elk.spacing.nodeNode": "26", "elk.layered.spacing.nodeNodeBetweenLayers": "70", "elk.spacing.componentComponent": "34", "elk.aspectRatio": "1.7", "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES", "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF", "elk.layered.cycleBreaking.strategy": "MODEL_ORDER" }, children: kids.get(id).map(build), edges: byBox.get(id) || [] };
+      return { id, layoutOptions: { "elk.algorithm": "layered", "elk.direction": "RIGHT", "elk.padding": `[top=${top},left=18,bottom=18,right=18]`, "elk.spacing.nodeNode": "26", "elk.layered.spacing.nodeNodeBetweenLayers": "70", "elk.spacing.componentComponent": "34", "elk.aspectRatio": "1.7", "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES", "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF", "elk.layered.cycleBreaking.strategy": "MODEL_ORDER" }, children: kids.get(id).filter(allowedNode).map(build), edges: byBox.get(id) || [] };
     }
     const [width, height] = size(n);
     return { id, width, height };
@@ -307,7 +360,11 @@ function tableHTML(n) {
 }
 function chgHTML(id) { const c = chg?.get(id); return c ? `<i class="d">+${kilo(c.add)} −${kilo(c.del)}</i>` : ""; }
 // Long file names lose their middle, not their end: the end is where clashing names differ (".../ChangeReplace").
-function fileLabel(n) { return n.kind !== "file" || n.name.length <= 38 ? n.name : n.name.slice(0, 15) + "…" + n.name.slice(-22); }
+function fileLabel(n) {
+  const name = n.kind !== "file" || n.name.length <= 38 ? n.name : n.name.slice(0, 15) + "…" + n.name.slice(-22);
+  const kind = n.kind === "file" && archiveKind(n.path);
+  return kind ? `[${kind}] ${name}` : name;
+}
 function nodeHTML(n) {
   if (n.kind === "table") return tableHTML(n) + chgHTML(n.id);
   if (chg?.has(n.id)) return `<b>${esc(fileLabel(n))}</b>${n.kind === "file" || n.kind === "actor" ? "" : `<span class="s">${esc(n.summary)}</span>`}${chgHTML(n.id)}`;
@@ -342,11 +399,12 @@ function renderNodes() {
 function visibleEdges() {
   const m = new Map();
   for (const e of D.edges) {
+    if (!allowedEdge(e)) continue;
     const s = rep(e.s), t = rep(e.t);
     if (s === t || !pos.has(s) || !pos.has(t) || chains.get(t).includes(s) || chains.get(s).includes(t)) continue;
     const fwd = s < t, k = fwd ? s + "|" + t : t + "|" + s;
     const v = m.get(k) || { a: fwd ? s : t, b: fwd ? t : s, ab: 0, ba: 0, w: 0, l: new Set() };
-    fwd ? v.ab++ : v.ba++; v.w += e.w; e.l.forEach((x) => v.l.add(x)); m.set(k, v);
+    fwd ? v.ab++ : v.ba++; v.w += e.w; allowedLabels(e).forEach((x) => v.l.add(x)); m.set(k, v);
   }
   return [...m.values()];
 }
@@ -448,7 +506,68 @@ function paintSelection() {
   document.body.classList.toggle("dim", !!sel);
   for (const [id, el] of els) { el.classList.toggle("hot", hot.has(id)); el.classList.toggle("sel", id === sel); }
   renderEdges();
+  renderInspector();
 }
+const evidence = D.sqlEvidence || [], fileSearch = document.getElementById("fileSearch");
+const searchResults = document.getElementById("searchResults"), inspector = document.getElementById("inspector");
+const files = D.nodes.filter((n) => n.kind === "file"), searchNames = new Map();
+for (const item of evidence) for (const p of [item.source, item.target]) if (p) {
+  const names = searchNames.get(p) || searchNames.set(p, new Set()).get(p);
+  names.add(item.name);
+}
+for (const item of D.sqlObjects || []) {
+  const names = searchNames.get(item.path) || searchNames.set(item.path, new Set()).get(item.path);
+  names.add(item.name);
+}
+for (const type of [...new Set(D.edges.flatMap((e) => e.l.map((label) => label.replace(/ \(inferred\)$/, ""))))].sort()) {
+  const option = document.createElement("option"); option.value = type; option.textContent = type; edgeType.append(option);
+}
+function renderSearch() {
+  const query = fileSearch.value.trim().toLowerCase();
+  if (!query) { searchResults.replaceChildren(); return; }
+  const matches = files.filter((n) => allowedNode(n.id) && (n.path.toLowerCase().includes(query)
+    || [...(searchNames.get(n.path) || [])].some((name) => name.toLowerCase().includes(query))));
+  searchResults.innerHTML = `<p class="muted">${matches.length} matching files</p>` + matches.map((n) =>
+    `<button type="button" data-node="${esc(n.id)}">${archiveKind(n.path) ? `[${archiveKind(n.path)}] ` : ""}${esc(n.path)}</button>`).join("");
+}
+function renderInspector() {
+  const node = N.get(sel);
+  if (!node || node.kind !== "file") {
+    inspector.innerHTML = '<p class="muted">Select a file to inspect its relationships.</p>';
+    return;
+  }
+  const relationships = (direction) => {
+    const edges = D.edges.filter((e) => allowedEdge(e) && (direction === "out" ? e.s === sel : e.t === sel));
+    if (!edges.length) return '<p class="muted">None shown.</p>';
+    return edges.map((e) => {
+      const other = N.get(direction === "out" ? e.t : e.s);
+      return `<button type="button" data-node="${esc(other.id)}">${esc(other.path || other.name)}<br><span class="muted">${esc(allowedLabels(e).join(" · ") || "relationship")}</span></button>`;
+    }).join("");
+  };
+  const items = evidence.filter((item) => item.source === node.path);
+  const findings = items.map((item) => `<li><b>${esc(item.category)}: ${esc(item.name)}</b><br>${esc(item.reason)}${item.target ? `<br>Target: ${esc(item.target)}` : ""}${item.evidence ? `<br>Evidence: ${esc(item.evidence)}` : ""}${item.candidates.length ? `<br>Candidates: ${item.candidates.map(esc).join(", ")}` : ""}</li>`).join("");
+  const editor = editorLink(node.path);
+  inspector.innerHTML = `<h3>${esc(node.path)}</h3>${editor ? `<a href="${esc(editor)}">Open in editor</a>` : ""}${archiveKind(node.path) ? `<p>${archiveKind(node.path)} source; not proof of deployment.</p>` : ""}
+    <h3>Outgoing references</h3>${relationships("out")}<h3>Incoming references</h3>${relationships("in")}
+    <details><summary>SQL evidence and findings (${items.length})</summary><ul>${findings}</ul></details>`;
+}
+async function selectNode(id) {
+  if (!N.has(id) || !allowedNode(id)) return;
+  for (const parent of chains.get(id).slice(0, -1)) open.add(parent);
+  sel = id;
+  await refresh();
+  const r = pos.get(id);
+  if (r) { cam = fitTo(r); applyCam(true); paintSelection(); }
+}
+for (const container of [searchResults, inspector]) container.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-node]");
+  if (button) selectNode(button.dataset.node);
+});
+fileSearch.addEventListener("input", renderSearch);
+for (const control of [edgeType, showInferred, showScratch]) control.addEventListener("change", () => {
+  if (sel && !allowedNode(sel)) sel = null;
+  renderSearch(); refresh();
+});
 function fitTo(r, pad = 40, maxK = 1.15) {
   const vw = innerWidth, vh = innerHeight;
   const bottom = H?.turns?.length ? 150 : H?.commits?.length ? 120 : 50;
@@ -635,6 +754,7 @@ const fmtDay = (d) => new Date(d).toLocaleDateString(undefined, { month: "short"
 const fmtWhen = (d) => new Date(d).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 function setSpan(a, b, lane = "c") {
   cur = a == null ? null : { lane, a: Math.min(a, b), b: Math.max(a, b) };
+  document.getElementById("changed").classList.remove("on");
   computeChanges();
   document.body.classList.toggle("hist", !!cur);
   document.body.classList.toggle("hist-t", cur?.lane === "t");
@@ -687,6 +807,43 @@ function openChanges() {
   refresh(); setTimeout(fitAll, 460);
 }
 document.getElementById("openChg").onclick = openChanges;
+document.getElementById("changedOpen").onclick = () => {
+  const paths = [...new Set(picked().flatMap((c) => c.files.map((f) => f.p)))].sort();
+  const list = document.getElementById("changedList"), fragment = document.createDocumentFragment();
+  for (const p of paths) {
+    const button = document.createElement("button");
+    button.type = "button"; button.textContent = p;
+    button.onclick = () => showDiff(p);
+    fragment.appendChild(button);
+  }
+  list.replaceChildren(fragment);
+  document.getElementById("changed").classList.add("on");
+};
+document.getElementById("changedX").onclick = () => document.getElementById("changed").classList.remove("on");
+document.getElementById("sqlCompareX").onclick = () => document.getElementById("sqlCompare").classList.remove("on");
+document.getElementById("sqlChanges").onclick = async () => {
+  const box = document.getElementById("sqlCompare"), body = document.getElementById("sqlCompareBody");
+  box.classList.add("on");
+  const selected = picked();
+  if (!H?.localDiffs || cur?.lane !== "c" || !selected.length) {
+    body.textContent = "SQL comparison requires the local server and a commit selection."; return;
+  }
+  body.textContent = "Analyzing selected SQL sources…";
+  try {
+    const url = new URL("sql-history", location.href);
+    url.searchParams.set("first", selected[0].h); url.searchParams.set("last", selected[selected.length - 1].h);
+    url.searchParams.set("generation", H.localBuildId);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`server returned ${response.status}`);
+    const result = await response.json();
+    const section = (title, items) => `<h3>${title} (${items.length})</h3><ul>${items.map((item) =>
+      `<li><b>${esc(item.source)}: ${esc(item.name)}</b><br>${esc(item.category)}: ${esc(item.reason)}${item.target ? `<br>Target: ${esc(item.target)}` : ""}${item.candidates.length ? `<br>Candidates: ${item.candidates.map(esc).join(", ")}` : ""}</li>`).join("")}</ul>`;
+    const selection = selected.length === 1 ? selected[0].s : `${selected[0].s} → ${selected[selected.length - 1].s}`;
+    body.innerHTML = `<p>${esc(selection)} · ${result.changed_sources} changed SQL sources</p>${section("Added", result.added)}${section("Removed", result.removed)}`;
+  } catch (error) {
+    body.textContent = `SQL comparison unavailable: ${error.message}. Check the local server output.`;
+  }
+};
 // The diff card: loaded on first use from diffs.json beside the page.
 async function loadDiffs() {
   if (diffData || !H?.diffs) return diffData;
@@ -695,34 +852,50 @@ async function loadDiffs() {
 }
 const diffBox = document.getElementById("diff");
 async function showDiff(path) {
-  const info = cur && [...chg.values()][0] && chg.get("f:" + path)?.files.get(path);
-  const shas = info ? info.commits : [];
+  const shas = picked().filter((c) => c.files.some((f) => f.p === path)).map((c) => c.h);
+  if (!shas.length) return;
   const f0 = shas.map((h) => byH.get(h)).flatMap((c) => c.files.filter((f) => f.p === path))[0];
   document.getElementById("diffT").textContent = path;
   // Pages built before "editorUrl" existed carry only repoPath: keep their VS Code link.
   const tpl = H.editorUrl ?? (H.repoPath ? "vscode://file/{path}:{line}" : "");
   const ed = document.getElementById("diffEd"); ed.style.display = tpl ? "" : "none";
-  ed.href = tpl ? tpl.replaceAll("{path}", encodeURI(H.repoPath + "/" + path)).replaceAll("{line}", f0?.line || 1) : "#";
+  document.getElementById("diffCp").style.display = shas.some((h) => byH.get(h).local) ? "none" : "";
+  ed.href = tpl ? editorLink(path, f0?.line || 1) : "#";
   diffBox.dataset.path = path; diffBox.classList.add("on");
   const body = document.getElementById("diffB"); body.textContent = "Loading…";
-  const data = await loadDiffs();
-  if (!data) { body.textContent = tpl ? "The diff isn't available here. Copy the git command, or open the file in your editor." : "The diff isn't available here. Copy the git command."; return; }
+  const data = H.localDiffs ? null : await loadDiffs();
+  if (!H.localDiffs && !data) { body.textContent = tpl ? "The diff isn't available here. Copy the git command, or open the file in your editor." : "The diff isn't available here. Copy the git command."; return; }
   let html = "";
   for (const h of shas) {
-    const c = byH.get(h), patch = data[h]?.[path];
+    const c = byH.get(h);
+    let patch;
+    if (H.localDiffs) {
+      try {
+        const url = new URL("diff", location.href);
+        url.searchParams.set("h", h); url.searchParams.set("p", path);
+        url.searchParams.set("generation", H.localBuildId);
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`server returned ${response.status}`);
+        patch = (await response.json()).patch;
+      } catch (error) {
+        if (diffBox.dataset.path === path) body.textContent = `Diff unavailable: ${error.message}. Open the map through the local Atlas server.`;
+        return;
+      }
+    } else patch = data[h]?.[path];
     html += `<div class="cm">${c.ra ? `${esc(c.a || "Claude")} · ${esc(fmtWhen(c.d))}` : esc(c.sh)} · ${esc(c.s)}</div>`;
-    if (!patch) { html += `<div class="hk">(not stored: too large, or past the diff cap)</div>`; continue; }
+    if (!patch) { html += `<div class="hk">${H.localDiffs ? "(no textual patch)" : "(not stored: too large, or past the diff cap)"}</div>`; continue; }
+    if (patch.length > 100000) { html += `<div>${esc(patch)}</div>`; continue; }
     for (const line of patch.split("\n")) {
-      if (/^(diff --git|index |--- |\+\+\+ |similarity|rename |new file|deleted file)/.test(line)) continue;
+      if (/^(diff --git|index |--- |\+\+\+ )/.test(line)) continue;
       const cls = line.startsWith("@@") ? "hk" : line.startsWith("+") ? "ad" : line.startsWith("-") ? "rm" : "";
       html += `<div${cls ? ` class="${cls}"` : ""}>${esc(line) || " "}</div>`;
     }
   }
-  body.innerHTML = html;
+  if (diffBox.dataset.path === path) body.innerHTML = html;
 }
 document.getElementById("diffX").onclick = () => diffBox.classList.remove("on");
 document.getElementById("diffCp").onclick = async () => {
-  const p = diffBox.dataset.path, info = chg?.get("f:" + p)?.files.get(p), shas = info?.commits || [];
+  const p = diffBox.dataset.path, shas = picked().filter((c) => c.files.some((f) => f.p === p)).map((c) => c.h);
   const first = byH.get(shas[0]), last = byH.get(shas[shas.length - 1]);
   const cmd = first?.ra ? `git diff ${shq(first.ra)} ${shq(last.rb)} -- ${shq(p)}` : shas.length > 1 ? `git diff ${shq(first.sh + "^")} ${shq(last.sh)} -- ${shq(p)}` : `git show ${shq(first ? first.sh : "HEAD")} -- ${shq(p)}`;
   try { await navigator.clipboard.writeText(cmd); flash("Copied: " + cmd); } catch { flash(cmd); }
@@ -878,9 +1051,55 @@ document.getElementById("askX").onclick = () => { ctrl?.abort(); ask.classList.r
 addEventListener("keydown", (ev) => { if (ev.key === "Escape") { hideMenu(); if (diffBox.classList.contains("on")) diffBox.classList.remove("on"); else if (cur && !sel) setSpan(null); } });
 
 (async () => {
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(KEY + ":live") || "null"); sessionStorage.removeItem(KEY + ":live"); } catch {}
+  if (saved) {
+    open = new Set([D.root, ...(saved.open || []).filter((id) => N.has(id))]);
+    showInferred.checked = saved.inferred !== false;
+    showScratch.checked = saved.scratch !== false;
+    edgeType.value = saved.edgeType || "";
+    fileSearch.value = saved.query || "";
+    document.getElementById("explorer").open = !!saved.explorer;
+    sel = N.has(saved.sel) && allowedNode(saved.sel) ? saved.sel : null;
+    renderSearch();
+  }
   pos = await layout();
   document.getElementById("load").remove();
-  renderNodes(); fitAll(); paintSelection();
+  renderNodes();
+  if (saved?.cam && Number.isFinite(saved.cam.x) && Number.isFinite(saved.cam.y) && Number.isFinite(saved.cam.k)) {
+    cam = saved.cam; applyCam(false);
+  } else fitAll();
+  paintSelection();
+  if (saved?.first && saved?.last) {
+    const a = LANES.c.findIndex((c) => c.h === saved.first), b = LANES.c.findIndex((c) => c.h === saved.last);
+    if (a >= 0 && b >= a) setSpan(a, b);
+  }
+  if (H?.localDiffs) {
+    const status = document.getElementById("liveStatus");
+    const poll = async () => {
+      try {
+        const response = await fetch(new URL("status", location.href), { cache: "no-store" });
+        if (response.status === 404) return;
+        if (!response.ok) throw new Error(`server returned ${response.status}`);
+        const state = await response.json();
+        status.hidden = false;
+        status.textContent = `${state.status || "unknown"}${state.built ? ` · built ${new Date(state.built).toLocaleString()}` : ""}${state.message ? ` · ${state.message}` : ""}`;
+        if (state.buildId && state.buildId !== H.localBuildId) {
+          const pickedNow = picked();
+          sessionStorage.setItem(KEY + ":live", JSON.stringify({ open: [...open], cam, sel,
+            first: cur?.lane === "c" ? pickedNow[0]?.h : null,
+            last: cur?.lane === "c" ? pickedNow[pickedNow.length - 1]?.h : null,
+            inferred: showInferred.checked, scratch: showScratch.checked, edgeType: edgeType.value,
+            query: fileSearch.value, explorer: document.getElementById("explorer").open }));
+          location.reload(); return;
+        }
+      } catch (error) {
+        status.hidden = false; status.textContent = `Watcher unavailable: ${error.message}`;
+      }
+      setTimeout(poll, 3000);
+    };
+    poll();
+  }
 })();
 }
 </script>

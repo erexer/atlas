@@ -8,6 +8,9 @@
   "repository": "https://github.com/papapitufo/atlas",
   "keywords": ["pi-package"],
   "engines": { "node": ">=20" },
+  "dependencies": {
+    "elkjs": "0.9.3"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs && bash test/smoke.sh"
   },

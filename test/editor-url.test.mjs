@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const build = fileURLToPath(new URL("../skills/atlas/build.mjs", import.meta.url));
 
-function buildWith(t, extra) {
+function buildWith(t, extra, args = []) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "atlas-editor-url-"));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
@@ -19,15 +19,22 @@ function buildWith(t, extra) {
   git("add", "main.js");
   git("commit", "-qm", "Add fixture file");
   fs.mkdirSync(path.join(repo, ".atlas"));
+  fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "\n.atlas/\n");
   const model = { name: "Editor URL", root: { id: "world", name: "World", children: [{ id: "group", name: "Group", paths: ["**"] }] }, ...extra };
   const modelPath = path.join(repo, ".atlas", "model.json");
   const output = path.join(repo, ".atlas", "atlas.html");
   fs.writeFileSync(modelPath, JSON.stringify(model));
-  execFileSync(process.execPath, [build, modelPath, "--out", output], { stdio: "pipe" });
+  execFileSync(process.execPath, [build, modelPath, "--out", output, ...args], { stdio: "pipe" });
   const html = fs.readFileSync(output, "utf8");
   const data = JSON.parse(html.match(/const DATA=(.*?)<\/script>/s)[1].trim().replace(/;$/, ""));
   return { repo, html, data };
 }
+
+test("local editor opt-in overrides a disabled editor without changing the model", (t) => {
+  const { data } = buildWith(t, { editorUrl: "" }, ["--local-diffs", "--local-editor"]);
+  assert.equal(data.history.editorUrl, "vscode://file/{path}:{line}");
+  assert.ok(data.history.repoPath);
+});
 
 test("the editor link defaults to VS Code with the repo path", (t) => {
   const { repo, data } = buildWith(t, {});

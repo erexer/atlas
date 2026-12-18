@@ -50,8 +50,10 @@ Files in this skill's folder (the base directory shown when this skill loads):
      Write all of them for repos under ~150 files. For bigger repos, cover the containers people will open first.
 4. **Build and check:**
    ```
+   npm ci --prefix <atlas clone>
    node <skill dir>/build.mjs <repo>/.atlas/model.json --summary
    ```
+   The build embeds the pinned ELK.js layout library; the page needs no CDN.
    Repeat until **0 unplaced** and no warnings you can't explain. Read the `connections` list. It should
    tell the story you meant: frontend → server → database, jobs → outside services. If a group connects to
    everything, split it or make it quiet. If it connects to nothing, merge it.
@@ -78,6 +80,23 @@ Publish `diffs.json` together with the page. **Code for Ask:** the build also wr
 (full files for the most connected, outlines of the rest); files over 100 KB go as outlines only; the whole file stops at
 3 MB (`--source-kb N`). Anyone who can open the page can read this code: for a map you'll share without the code, build
 with `--no-source` or set `"source": false` in the model. Files the model excludes (tests, styles) count as "off the map".
+
+**Local full-history diffs:** `--local-diffs` builds all first-parent history and snapshots staged, unstaged,
+and non-ignored untracked changes. The output directory's `local-diff-snapshots.json` must be ignored by Git
+when it is inside the repository. Start `node <skill dir>/local-server.mjs <atlas.html> <repository root>` and
+open its private loopback URL. Select **Changed files** to inspect mapped historical files, including deleted
+or renamed ones. Rebuild and restart the server after edits. Historical patches load from Git without size caps;
+binary changes show binary status. The server and ignored snapshot may expose code to local users with access;
+secret masking is best effort, not a guarantee. Never publish this output. `--local-diffs` cannot be combined
+with `--share`, `--no-history`, `--no-diffs`, `--commits`, `--since`, or `--diff-cap`.
+Add `--local-editor` to enable VS Code links on a local-diff build, even if the
+model disables them. Do not share that page: it contains the local repository path.
+
+For repository-specific SQL analysis, pass `--sql-history <python> <analyzer.py>`
+to both the builder and local server. The analyzer must support `--capture` and
+comparison of timeline endpoints. The output directory's
+`sql-history-snapshots.json` must be ignored by Git. It contains complete SQL
+source without redaction, including local changes; keep it private.
 
 **Claude turns:** the plugin's hook (`hooks/hooks.json` → `turn-hook.mjs`) records what each Claude turn changes in
 repos that have `.atlas/model.json` and where a build has run in this clone (it leaves `.git/atlas/enabled`; a

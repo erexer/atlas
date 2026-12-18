@@ -10,6 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { gitOutput, parseChanges, parseHistory } from "./local-history.mjs";
+import { redact, masked } from "./redact.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -20,6 +24,30 @@ const modelDir = path.dirname(path.resolve(modelPath));
 const repo = path.resolve(modelDir, (model.repo || "..").replace(/^~/, process.env.HOME));
 const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
+const localDiffs = args.includes("--local-diffs");
+if (args.includes("--local-editor") && !localDiffs) throw new Error("--local-editor requires --local-diffs");
+const sqlFlag = args.indexOf("--sql-history");
+const sqlPython = sqlFlag >= 0 ? args[sqlFlag + 1] : null;
+const sqlAnalyzer = sqlFlag >= 0 ? args[sqlFlag + 2] : null;
+if (sqlFlag >= 0 && (!localDiffs || !sqlPython || !sqlAnalyzer)) {
+  throw new Error("--sql-history requires --local-diffs, a Python executable, and an analyzer script");
+}
+if (localDiffs && ["--share", "--no-history", "--no-diffs", "--commits", "--since", "--diff-cap"].some((arg) => args.includes(arg))) {
+  throw new Error("--local-diffs cannot be combined with sharing, history limits, or diff limits");
+}
+const snapshotPath = path.join(path.dirname(out), "local-diff-snapshots.json");
+const sqlSnapshotPath = path.join(path.dirname(out), "sql-history-snapshots.json");
+const snapshotRel = path.relative(repo, snapshotPath);
+if (localDiffs && snapshotRel && !snapshotRel.startsWith(".."+path.sep) && !path.isAbsolute(snapshotRel)) {
+  const ignored = spawnSync("git", ["-C", repo, "check-ignore", "-q", "--", snapshotRel]);
+  if (ignored.status !== 0) throw new Error("Ignore local-diff-snapshots.json in Git before building local diffs");
+}
+const sqlSnapshotRel = path.relative(repo, sqlSnapshotPath);
+if (sqlFlag >= 0 && sqlSnapshotRel && !sqlSnapshotRel.startsWith(".." + path.sep) && !path.isAbsolute(sqlSnapshotRel)) {
+  const ignored = spawnSync("git", ["-C", repo, "check-ignore", "-q", "--", sqlSnapshotRel]);
+  if (ignored.status !== 0) throw new Error("Ignore sql-history-snapshots.json in Git before capturing SQL history");
+}
+const localBuildId = localDiffs ? randomUUID() : null;
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
 const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs" };
@@ -721,9 +749,14 @@ const argVal = (k) => { const i = args.indexOf(k); return i > -1 ? args[i + 1] :
 const git = (a, input) => { const r = spawnSync("git", ["-C", repo, ...a], { input, maxBuffer: 1 << 30 }); return r.status === 0 ? r.stdout : null; };
 let history = null;
 const diffs = {};
+const localSnapshots = {};
+let sqlSnapshot = null;
 if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   const n = +(argVal("--commits") || 100), since = argVal("--since");
-  const log = git(["log", "--first-parent", "--diff-merges=first-parent", "-M", `-n${n}`, ...(since ? [`--since=${since}`] : []), "--format=%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s", "--numstat", "--summary"]).toString();
+  const logArgs = ["log", "--first-parent", "--diff-merges=first-parent", "-M", ...(localDiffs ? [] : [`-n${n}`]), ...(since ? [`--since=${since}`] : []), "--format=%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s"];
+  const log = localDiffs
+    ? gitOutput(repo, [...logArgs, "--no-ext-diff", "--no-textconv", "--raw", "--numstat", "-z"])
+    : git([...logArgs, "--numstat", "--summary"]).toString();
   const placeOf = (p) => (owner.has(p) ? fid(p) : (leafRules.find((r) => r.res.some((re) => re.test(p))) || {}).id || null);
   // Fill c.files from `--numstat --summary` lines; changes outside the map only count.
   const readChanges = (c, rest) => {
@@ -742,15 +775,15 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
       c.files.push({ p, n: node, add: +m[1] || 0, del: +m[2] || 0, st: created.has(p) ? "A" : deleted.has(p) ? "D" : from ? "R" : "M", ...(from ? { from } : {}) });
     }
   };
-  const commits = [];
-  for (const rec of log.split("\x1e").slice(1)) {
+  const commits = localDiffs ? parseHistory(log, placeOf) : [];
+  for (const rec of localDiffs ? [] : log.split("\x1e").slice(1)) {
     const [head, ...rest] = rec.split("\n");
     const [h, sh, a, d, subj] = head.split("\x1f");
     const c = { h, sh, a, d, s: subj, files: [], out: 0, edges: { add: [], del: [] } };
-    Object.defineProperties(c, { base: { value: h + "^" }, head: { value: h } });
     readChanges(c, rest);
     commits.push(c);
   }
+  for (const c of commits) Object.defineProperties(c, { base: { value: c.h + "^" }, head: { value: c.h } });
   commits.reverse(); // oldest first, left to right
   // Claude turns, recorded by the plugin's hook: each is a pair of working-tree snapshots kept under refs/atlas/turns/.
   // The log lives inside .git (never committed), since it holds what the person asked.
@@ -795,7 +828,7 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   }
   // diffs, one git show per commit, capped per file and overall; kept out of the page
   let total = 0; const CAP_FILE = 30000, CAP_ALL = +(argVal("--diff-cap") || 3e6);
-  if (!args.includes("--no-diffs")) for (const c of [...turns].reverse().concat([...commits].reverse())) {
+  if (!localDiffs && !args.includes("--no-diffs")) for (const c of [...turns].reverse().concat([...commits].reverse())) {
     if (total > CAP_ALL || !c.files.length) continue;
     const out_ = git(c.turn ? ["diff", "--no-color", "-U3", "-M", c.base, c.head] : ["show", "--format=", "--no-color", "-U3", "-M", "--diff-merges=first-parent", c.h]); if (!out_) continue;
     const onMap = new Set(c.files.map((f) => f.p)), per = {};
@@ -807,30 +840,78 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
     }
     diffs[c.h] = per;
   }
+  if (localDiffs) {
+    const now = new Date().toISOString();
+    const snapshotChecks = [];
+    const snapshots = [
+      { h: "local-staged", s: "Staged changes", opts: ["--cached"] },
+      { h: "local-unstaged", s: "Unstaged changes", opts: [] },
+    ];
+    for (const item of snapshots) {
+      const base = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", ...item.opts];
+      const raw = gitOutput(repo, [...base, "--raw", "--numstat", "-z"]);
+      const parsed = parseChanges(raw, placeOf);
+      snapshotChecks.push({ base, raw, parsed, h: item.h });
+      if (!parsed.files.length && !parsed.out) continue;
+      const per = {};
+      for (const f of parsed.files) {
+        per[f.p] = redact(gitOutput(repo, ["--literal-pathspecs", ...base, "--", ...(f.from ? [f.from] : []), f.p]));
+      }
+      localSnapshots[item.h] = per;
+      commits.push({ h: item.h, sh: item.h, a: "Local", d: now, s: item.s, ...parsed, edges: { add: [], del: [] }, local: true });
+    }
+    const untracked = gitOutput(repo, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean);
+    const untrackedFiles = [], per = {};
+    let out = 0;
+    for (const p of untracked) {
+      const n = placeOf(p);
+      if (!n) { out++; continue; }
+      const patch = gitOutput(repo, ["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", "/dev/null", p], [0, 1]);
+      per[p] = redact(patch);
+      let add = 0, inHunk = false;
+      for (const line of patch.split("\n")) {
+        if (line.startsWith("@@ ")) inHunk = true;
+        else if (inHunk && line.startsWith("+")) add++;
+      }
+      untrackedFiles.push({ p, n, add, del: 0, st: "A" });
+    }
+    if (untrackedFiles.length || out) {
+      localSnapshots["local-untracked"] = per;
+      commits.push({ h: "local-untracked", sh: "local-untracked", a: "Local", d: now, s: "Untracked files", files: untrackedFiles, out, edges: { add: [], del: [] }, local: true });
+    }
+    if (sqlFlag >= 0) {
+      const capture = spawnSync(sqlPython, [sqlAnalyzer, "--capture", repo], { maxBuffer: 256 * 1024 * 1024 });
+      if (capture.status !== 0) throw new Error(`SQL snapshot capture failed: ${capture.error?.message || capture.stderr.toString().trim()}`);
+      sqlSnapshot = JSON.parse(capture.stdout.toString("utf8"));
+      const currentHead = gitOutput(repo, ["rev-parse", "--verify", "HEAD"]).trim();
+      const latestCommit = [...commits].reverse().find((item) => !item.local);
+      if (sqlSnapshot.head !== currentHead || latestCommit?.h !== currentHead) throw new Error("HEAD changed during map build; rebuild the map");
+      for (const check of snapshotChecks) {
+        if (gitOutput(repo, [...check.base, "--raw", "--numstat", "-z"]) !== check.raw) throw new Error("Git changes changed during map build; rebuild the map");
+        for (const f of check.parsed.files) {
+          const current = redact(gitOutput(repo, ["--literal-pathspecs", ...check.base, "--", ...(f.from ? [f.from] : []), f.p]));
+          if (current !== localSnapshots[check.h]?.[f.p]) throw new Error("Git patch changed during map build; rebuild the map");
+        }
+      }
+      const currentUntracked = gitOutput(repo, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean);
+      if (JSON.stringify(currentUntracked) !== JSON.stringify(untracked)) throw new Error("Untracked files changed during map build; rebuild the map");
+      for (const f of untrackedFiles) {
+        const current = redact(gitOutput(repo, ["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", "/dev/null", f.p], [0, 1]));
+        if (current !== localSnapshots["local-untracked"]?.[f.p]) throw new Error("Untracked patch changed during map build; rebuild the map");
+      }
+    }
+  }
   // The diff card's editor link: "editorUrl" in the model, {path} = absolute file path, {line} = first changed line.
   // "" (or false) hides the button. The absolute repo path goes in the page only when the template uses it.
   // --share builds the copy that gets published: no editor link, so no local path in it.
-  const editorUrl = args.includes("--share") || model.editorUrl === false ? "" : typeof model.editorUrl === "string" ? model.editorUrl : "vscode://file/{path}:{line}";
-  history = { editorUrl, ...(editorUrl.includes("{path}") ? { repoPath: repo } : {}), diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns };
+  const editorUrl = args.includes("--share") ? "" : args.includes("--local-editor") ? "vscode://file/{path}:{line}" : model.editorUrl === false ? "" : typeof model.editorUrl === "string" ? model.editorUrl : "vscode://file/{path}:{line}";
+  history = { editorUrl, ...(editorUrl.includes("{path}") ? { repoPath: repo } : {}), diffs: Object.keys(diffs).length ? "diffs.json" : null, ...(localDiffs ? { localDiffs: true, localBuildId } : {}), ...(sqlSnapshot ? { sqlHistory: true } : {}), commits, turns };
 }
 
 // 6c. Source for "Ask Claude": a side file the page loads on the first question, then sends only the code under the
 // box asked about (see ASK limits in viewer.html). Limits: files over FILE_KB go as outlines only; once the total
 // passes --source-kb (default 3072), the least-connected files go as outlines only. Secret-looking values are masked
 // here and in diffs. Off with --no-source or "source": false in the model.
-const SECRET_RES = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/g, /\bsk-[A-Za-z0-9_-]{20,}/g, /\bgh[pousr]_[A-Za-z0-9]{30,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g, /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, /\bAIza[0-9A-Za-z_-]{35}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@\/"'`]+:[^\s@\/"'`]+@/gi,
-];
-const SECRET_KV = /((?<![a-z])(?:api[_-]?key|secret|token|passw(?:or)?d|private[_-]?key|client[_-]?secret|auth)[\w-]*["'`]?\s*[:=]\s*)(["'`])([^"'`\s]{8,})\2/gi;
-let masked = 0;
-function redact(t) {
-  for (const re of SECRET_RES) t = t.replace(re, () => (masked++, "[secret removed]"));
-  return t.replace(SECRET_KV, (m, k, q, v) => (/^(process\.env|import\.meta|\$\{)/.test(v) ? m : (masked++, `${k}${q}[secret removed]${q}`)));
-}
 const DECL = {
   js: /^\s*(export\s+(default\s+)?)?(async\s+)?(function\*?|class|interface|type|enum|const|let)\s+[\w$]+|^\s*export\s+\{|^\s*(public|private|protected|static|async|get|set)?\s*[\w$]+\s*\([^)]*\)\s*[:{]/,
   jvm: /^\s*(@\w+|((public|private|protected|internal|static|final|abstract|open|data|override|suspend)\s+)*(class|interface|enum|record|object|fun|val|var|void|[A-Z][\w<>,\[\] ?]*)\s+\w+\s*[({=:<]?)/,
@@ -863,12 +944,17 @@ if (!args.includes("--no-source") && model.source !== false) {
 const data = {
   name: model.name, theme: model.theme, generated: new Date().toISOString().slice(0, 10),
   root: model.root.id, open: model.open || [], history, source: source ? "source.json" : null,
+  ...(model.sqlEvidence ? { sqlEvidence: model.sqlEvidence } : {}),
+  ...(model.sqlObjects ? { sqlObjects: model.sqlObjects } : {}),
   nodes: [...nodes.values()],
   edges: [...fileEdges.values()].map((e) => ({ s: e.s, t: e.t, w: e.w, l: [...e.labels] })),
 };
 const tpl = fs.readFileSync(path.join(here, "viewer.html"), "utf8");
+const require = createRequire(import.meta.url);
+const elk = fs.readFileSync(require.resolve("elkjs/lib/elk.bundled.js"), "utf8").replace(/<\/script/gi, "<\\/script");
+const elkLicense = fs.readFileSync(path.join(path.dirname(require.resolve("elkjs/package.json")), "LICENSE.md"), "utf8").replace(/--/g, "- -");
 fs.mkdirSync(path.dirname(out), { recursive: true });
-fs.writeFileSync(out, tpl.replace("/*__TITLE__*/", () => `${model.name} atlas`).replace("/*__DATA__*/null", () => JSON.stringify(data).replace(/</g, "\\u003c")));
+fs.writeFileSync(out, tpl.replace("/*__TITLE__*/", () => `${model.name} atlas`).replace("/*__DATA__*/null", () => JSON.stringify(data).replace(/</g, "\\u003c")).replace("/*__ELK__*/", () => elk).replace("<!--__ELK_LICENSE__-->", () => `<!-- ELK.js 0.9.3: https://github.com/kieler/elkjs\n${elkLicense}\n-->`));
 // Opt this clone in to the turn hook. The marker lives in .git, which a clone never copies, so a repo that ships its
 // own .atlas/model.json isn't recorded or rebuilt until someone here builds it on purpose. The hook's rebuilds set
 // ATLAS_HOOK and don't count.
@@ -877,6 +963,8 @@ if (!process.env.ATLAS_HOOK) {
   if (mark) try { const f = path.resolve(repo, mark); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, path.resolve(modelPath) + "\n"); } catch {}
 }
 if (history?.diffs) fs.writeFileSync(path.join(path.dirname(out), "diffs.json"), JSON.stringify(diffs, (k, v) => (typeof v === "string" ? redact(v) : v)));
+if (localDiffs) fs.writeFileSync(snapshotPath, JSON.stringify({ id: localBuildId, snapshots: localSnapshots }), { mode: 0o600 });
+if (sqlSnapshot) fs.writeFileSync(sqlSnapshotPath, JSON.stringify({ id: localBuildId, ...sqlSnapshot }), { mode: 0o600 });
 if (source) fs.writeFileSync(path.join(path.dirname(out), "source.json"), JSON.stringify(source.files));
 else fs.rmSync(path.join(path.dirname(out), "source.json"), { force: true });
 fs.writeFileSync(path.join(path.dirname(out), "index.json"), JSON.stringify(Object.fromEntries([...owner].sort()), null, 0));
@@ -890,7 +978,7 @@ console.log(`${files.length} files (${tables.size ? tables.size + " tables, " : 
 if (unowned.length) console.log("unplaced:\n  " + unowned.join("\n  "));
 if (bare.length) console.log(`no summary (add to "notes"): ${bare.length}\n  ` + bare.join("\n  "));
 if (warnings.length) console.log("warnings:\n  " + warnings.join("\n  "));
-if (history) { const ch = history.commits; console.log(`history: ${ch.length} commits${ch.length ? ` (${ch[0].d.slice(0, 10)} → ${ch[ch.length - 1].d.slice(0, 10)})` : ""}, ${ch.reduce((a, c) => a + c.files.length, 0)} file changes on the map, ${ch.reduce((a, c) => a + c.edges.add.length + c.edges.del.length, 0)} arrow changes, ${history.turns.length} agent turns, diffs ${history.diffs ? Math.round(fs.statSync(path.join(path.dirname(out), "diffs.json")).size / 1024) + " KB" : "off"}`); }
+if (history) { const ch = history.commits; console.log(`history: ${ch.filter((c) => !c.local).length} commits${ch.length ? ` (${ch[0].d.slice(0, 10)} → ${ch[ch.length - 1].d.slice(0, 10)})` : ""}, ${ch.reduce((a, c) => a + c.files.length, 0)} file changes on the map, ${ch.reduce((a, c) => a + c.edges.add.length + c.edges.del.length, 0)} arrow changes, ${history.turns.length} agent turns, diffs ${localDiffs ? "on demand" : history.diffs ? Math.round(fs.statSync(path.join(path.dirname(out), "diffs.json")).size / 1024) + " KB" : "off"}`); }
 console.log(source ? `source for Ask: ${source.full} files in full, ${source.outl} as outlines, ${source.kb} KB${masked ? `, ${masked} secret-looking values masked` : ""}` : "source for Ask: off");
 if (args.includes("--summary")) {
   // connections between groups (files rolled up), strongest first: the check that the grouping tells a true story

@@ -69,9 +69,13 @@ that ships its own `.atlas/model.json`, until you run `/atlas` in it yourself. T
 
 ```
 git clone https://github.com/papapitufo/atlas ~/atlas
+npm ci --prefix ~/atlas
 /plugin marketplace add ~/atlas
 /plugin install atlas@atlas
 ```
+
+The builder needs the pinned ELK.js dependency installed in the Atlas checkout.
+It embeds the library in each generated page, so viewing does not require a CDN.
 
 **Skill only, without the plugin.** You can link `skills/atlas` into `~/.claude/skills/atlas` instead. You get
 `/atlas` but no hooks, so add them yourself with `/hooks`, or in `~/.claude/settings.json`:
